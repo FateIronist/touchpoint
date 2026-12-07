@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>touchpoint-prime-impl.md</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#1f2430;--muted:#6b7280;--line:#e3e6eb;--accent:#2f6fed;--accent-soft:#eef3ff;--shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.04)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:28px;max-width:1180px;margin:0 auto;padding:28px}
+@media(max-width:920px){.layout{grid-template-columns:1fr;padding:16px}.toc{position:static!important}}
+.toc{position:sticky;top:24px;align-self:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.toc h2{font-size:13px;margin:0 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.toc a{display:block;color:#3a4252;text-decoration:none;padding:5px 8px;border-radius:6px;font-size:13px}
+.toc a:hover{background:var(--accent-soft);color:var(--accent)}
+main{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 30px;box-shadow:var(--shadow)}
+h1{font-size:26px;margin:0 0 14px;letter-spacing:-.02em}
+h2{font-size:20px;margin:34px 0 10px;letter-spacing:-.01em;scroll-margin-top:20px;border-top:1px solid var(--line);padding-top:18px}
+h2:first-of-type{border-top:0;padding-top:0}
+h3{font-size:15px;margin:20px 0 8px}
+p{margin:10px 0}
+ul,ol{margin:8px 0;padding-left:22px}li{margin:4px 0}
+code{font-family:"SF Mono",Menlo,Consolas,monospace;background:#f1f3f7;padding:1px 5px;border-radius:4px;font-size:12.5px;color:#2b3445}
+pre{background:#0f141c;color:#d8e2f7;border-radius:10px;padding:14px 16px;overflow-x:auto;margin:12px 0}
+pre code{background:none;color:inherit;padding:0;font-size:12.5px;line-height:1.6}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:12px 0}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#f8f9fb;font-weight:600;color:#3a4252;white-space:nowrap}
+blockquote{margin:12px 0;padding:10px 14px;border-left:3px solid var(--accent);background:#fafbfc;color:#3a4252;border-radius:0 8px 8px 0}
+</style></head><body>
+<div class="layout">
+<nav class="toc"><h2>目录</h2><a href="#s1">一、代码地图与类接口</a><a href="#s2">二、核心链路流程图</a><a href="#s3">三、框架已实现 / 实现方待实现</a></nav>
+<main><h1>touchpoint-prime-impl.md</h1>
+<blockquote><strong>实现同步（AI 可维护）</strong></blockquote>
+<p>本节是「设计」编译成代码的结果。写本节前先读「设计」，只同步、不扩 scope。按三块组织：代码地图与类接口（文件/方法级）、核心链路流程图、框架已实现 / 实现方待实现的代码边界。</p>
+<h2 id="s1">一、代码地图与类接口</h2>
+<h3>代码地图</h3>
+<table><thead><tr><th>文件</th><th>内容</th></tr></thead><tbody><tr><td><code>src/protocol.ts</code></td><td>JSON 类型、MessageMode / RoleIdentity / RoleState、Meta / Option / MessageError / Message、BASE_ERROR_CODES、TouchpointError、toMessageError、isJsonObject。</td></tr><tr><td><code>src/role.ts</code></td><td>RoleInfo / RoleInit / Role；roleEntry、requireRoleId。</td></tr><tr><td><code>src/capacity.ts</code></td><td>CapabilityType、CapacityContext、CapacityFn、CapacityNode、CapacityTree；capacity.list / perceive 的 schema 与 add* 函数；AgentCapabilityHandlers。</td></tr><tr><td><code>src/registry.ts</code></td><td>RoleHook、RoleRegistry。</td></tr><tr><td><code>src/message.ts</code></td><td>mergeOptions、buildReply、buildPresence。</td></tr><tr><td><code>src/transport.ts</code></td><td>MessageTransport 与 ClientTransport / ServerTransport 别名。</td></tr><tr><td><code>src/server.ts</code></td><td>EndpointCapacity、TouchpointServer。</td></tr><tr><td><code>src/client.ts</code></td><td>TouchpointClient。</td></tr><tr><td><code>src/index.ts</code></td><td><code>export *</code> 再导出以上模块。</td></tr></tbody></table>
+<h3>protocol.ts</h3>
+<ul><li>类型：<code>JsonPrimitive</code> / <code>JsonValue</code> / <code>JsonObject</code>；<code>MessageMode = 'req' | 'notify'</code>；<code>RoleIdentity = 'Agent' | 'Client' | 'Server' | 'Endpoint'</code>；<code>RoleState = 'online' | 'offline' | 'unknown'</code>。</li><li><code>Meta { id?, name?, description?, ip?, extra? }</code>；<code>Option { prompt?, extra? }</code>；<code>MessageError { code, message, details? }</code>。</li><li><code>Message { mode, target: Role, source: Role, capacity_name, input?, output?, error?, options? }</code>。</li><li><code>BASE_ERROR_CODES = ['invalid_input','capacity_not_found','unsupported','denied','failed']</code>。</li><li><code>TouchpointError</code>：<code>constructor(code, message, details?)</code>，字段 <code>code</code> / <code>message</code> / <code>details</code>；<code>toMessageError(error)</code>：TouchpointError 转 <code>{ code, message, details? }</code>，其他异常转 <code>{ code: 'failed', message }</code>。</li><li><code>isJsonObject(value)</code>：非 null、非数组的 object 判定。</li></ul>
+<h3>role.ts</h3>
+<pre><code>interface RoleInfo { identity: RoleIdentity; meta?: Meta; state?: RoleState; proxy?: RoleInfo }
+interface RoleInit { identity: RoleIdentity; meta?: Meta; proxy?: Role; state?: RoleState }
+
+class Role {
+  readonly identity: RoleIdentity
+  readonly meta: Meta
+  proxy?: Role
+  state: RoleState
+  readonly capacityTree: CapacityTree
+
+  constructor(init: RoleInit, withDefaults = true)
+  static fromInfo(info: RoleInfo): Role
+  toInfo(): RoleInfo
+  toJSON(): RoleInfo
+  online(): void
+  offline(): void
+  call(capacityName: string, input?: JsonValue, context?: CapacityContext): Promise&lt;JsonValue&gt;
+}
+
+roleEntry(role: Role): JsonObject
+requireRoleId(role: Role): string</code></pre>
+<ul><li><code>constructor</code>：复制 identity / meta；<code>withDefaults=true</code> 时 meta.id 缺省 <code>randomUUID()</code>，并 <code>addCapacityList</code> + <code>addPerceiveNodes</code> + <code>addRoleInfo(tree, () =&gt; this.meta.description ?? '')</code>；无论是否 withDefaults 都新建 <code>capacityTree</code>。</li><li><code>fromInfo</code>：<code>withDefaults=false</code>，不生成 id、不挂默认能力；消息里的角色由此还原。</li><li><code>toInfo</code> / <code>toJSON</code>：只导出 identity / meta / state / proxy（proxy 递归）。</li><li><code>online</code> / <code>offline</code>：只改 state。</li><li><code>call</code>：<code>{ ...context, role: context?.role ?? this, reply: context?.reply ?? {} }</code> → <code>capacityTree.call</code>。</li><li><code>roleEntry</code>：输出 <code>{ identity, meta: {id,name,description,ip,extra}, state, proxy? }</code>。</li><li><code>requireRoleId</code>：meta.id 为空抛 <code>invalid_input</code>；注册表与路由使用。</li></ul>
+<h3>capacity.ts</h3>
+<pre><code>type CapabilityType = 'FAMILY' | 'ACTIVE' | 'PASSIVE'
+type CapacityFn = (input: JsonValue | undefined, context: CapacityContext) =&gt; Promise&lt;JsonValue&gt;
+
+interface CapacityContext {
+  capacity?: CapacityNode
+  message?: Readonly&lt;Message&gt;
+  reply: Option
+  role?: Role
+}
+
+interface CapacityNodeInit { name; type; description?; input?; output?; call? }
+
+class CapacityNode {
+  readonly name; readonly type; readonly description; readonly input?; readonly output?
+  parent?: CapacityNode
+  readonly children: CapacityNode[]
+  constructor(init: CapacityNodeInit)
+  call(input?: JsonValue, context?: CapacityContext): Promise&lt;JsonValue&gt;
+  toJson(): JsonObject
+}
+
+class CapacityTree {
+  readonly root: CapacityNode
+  add(node: CapacityNode): void
+  resolve(name: string): CapacityNode | undefined
+  call(name: string, input?: JsonValue, context?: CapacityContext): Promise&lt;JsonValue&gt;
+  list(name = 'capacity', depth = 1): CapacityNode[]
+}</code></pre>
+<ul><li><code>CapacityNode.call</code>：FAMILY 直接抛 <code>unsupported</code>；无 handler 抛 <code>unsupported</code>；否则补 <code>capacity: this</code>、<code>reply: context?.reply ?? {}</code> 后 <code>await handler(input, context)</code>。</li><li><code>CapacityTree.add</code>：name 首次出现时 <code>ensureParent</code> 按最后一个 <code>.</code> 逐级补建 FAMILY 节点（节点名是全路径，如 <code>capacity.chat</code>），挂 children 并写 index；name 已存在且类型相同则静默覆盖（父节点的 children 原位替换，旧节点 children 迁移到新节点，index 指向新节点）；类型不同抛 <code>denied</code>。</li><li><code>CapacityTree.list</code>：从 name 起始节点按 depth 遍历；depth=1 只返回起始节点本身。</li><li><code>capacity.list</code>：<code>parseListInput</code> 取 name（缺省 <code>capacity</code>）/ depth（缺省 1，正整数），输出 <code>{ capacities: list(...).map(toJson) }</code>；schema 为 <code>CAPACITY_LIST_INPUT</code> / <code>CAPACITY_LIST_OUTPUT</code>，描述为 <code>CAPACITY_LIST_DESCRIPTION</code>。</li><li><code>addPerceiveNodes</code>：挂 <code>capacity.perceive</code> FAMILY + <code>capacity.perceive.online/offline</code> PASSIVE；output 为 <code>ROLE_ENTRY_SCHEMA</code>，call 返回 <code>input ?? {}</code>。</li><li><code>addRoleInfo(tree, getDetail)</code>：挂 <code>capacity.perceive.role.info</code> ACTIVE，描述 <code>ROLE_INFO_DESCRIPTION</code>，output <code>ROLE_INFO_OUTPUT</code>（只有 <code>detail</code>），call 返回 <code>{ detail: getDetail() }</code>；默认由 Role 构造传入 <code>() =&gt; meta.description ?? ''</code>，实现方注册同名同类型能力即可覆盖。</li><li><code>addPerceiveList(tree, name, listRoles)</code>：挂 ACTIVE 节点，输出 <code>PERCEIVE_LIST_OUTPUT</code>，call 返回 <code>listRoles()</code>。</li><li><code>addAgentCapabilities(tree, handlers)</code>：挂 <code>capacity.perceive.wake</code> ACTIVE（call <code>handlers.wake()</code>）与 <code>capacity.perceive.notify</code> ACTIVE（call <code>handlers.notify(input ?? null)</code>）；<code>AgentCapabilityHandlers = { wake(): Promise&lt;JsonValue&gt;; notify(message: JsonValue): Promise&lt;JsonValue&gt; }</code>。</li></ul>
+<h3>registry.ts</h3>
+<pre><code>type RoleHook = (role: Role) =&gt; Promise&lt;void&gt;
+
+class RoleRegistry {
+  onRegister?: RoleHook
+  onDispose?: RoleHook
+  register(role: Role): Promise&lt;void&gt;
+  unregister(id: string): Promise&lt;void&gt;
+  get(id: string): Role | undefined
+  list(): Role[]
+}</code></pre>
+<ul><li><code>register</code>：<code>requireRoleId</code> → <code>roles.set(id, role)</code> → <code>await onRegister(role)</code>；重复 id 直接覆盖。</li><li><code>unregister</code>：get 不到静默返回；否则 <code>roles.delete(id)</code> → <code>await onDispose(role)</code>。</li><li>注册表不订阅、不推送；上下线通知由钩子里的 Server / Client 发出。</li></ul>
+<h3>message.ts</h3>
+<ul><li><code>mergeOptions(base?, reply?)</code>：reply 为空返回 base；base 为空返回 reply；否则 <code>{ ...base, ...reply }</code>。</li><li><code>buildReply(request, source, output?, error?, options?)</code>：mode 固定 req；target 取 <code>request.source</code>，source 取应答角色；capacity_name 沿用；output / error 有才写；options 用 <code>mergeOptions(request.options, options)</code>。</li><li><code>buildPresence(source, targetIdentity, capacityName, output?, options?)</code>：mode notify；target 只填 identity（来自字符串）；source 为发生上下线的角色；options 非空才写。</li></ul>
+<h3>transport.ts</h3>
+<pre><code>interface MessageTransport {
+  send_request(msg: Message): Promise&lt;Message&gt;
+  send_notification(msg: Message): void
+  on_request(msg: Message): Promise&lt;Message&gt;
+  on_notification(msg: Message): void
+}
+type ClientTransport = MessageTransport
+type ServerTransport = MessageTransport</code></pre>
+<ul><li>只有接口，无实现；配对、超时、回程、错误处理全在实现方。</li></ul>
+<h3>server.ts</h3>
+<pre><code>interface EndpointCapacity {
+  name: string
+  type: CapabilityType
+  description?: string
+  input?: JsonObject
+  output?: JsonObject
+  call?: CapacityFn
+}
+
+class TouchpointServer {
+  readonly role: Role
+  readonly endpoints: RoleRegistry
+  readonly clientTransport: MessageTransport
+
+  constructor(clientTransport: MessageTransport, meta: Meta)
+  online(): Promise&lt;void&gt;
+  offline(): Promise&lt;void&gt;
+  call(capacityName: string, input?: JsonValue, context?: CapacityContext): Promise&lt;JsonValue&gt;
+  registerEndpoint(meta: Meta, capacities: EndpointCapacity[]): Promise&lt;Role&gt;
+  unregisterEndpoint(id: string): Promise&lt;void&gt;
+  on_request(msg: Message): Promise&lt;Message&gt;
+  on_notification(msg: Message): void
+  request(msg: Message): Promise&lt;Message&gt;
+  notify(msg: Message): void
+
+  // private
+  private sourced(msg, source, mode): Message
+  private inboundSourceError(msg): TouchpointError | undefined
+  private authoritativeSource(declared: Role): Role
+  private routeRequest(msg): Promise&lt;Message&gt;
+  private routeNotification(msg): void
+  private deliverLocalNotification(msg): void
+  private dispatchTo(role, msg): Promise&lt;Message&gt;
+  private buildReply(request, role, output, reply): Message
+  private buildErrorReply(request, error, role?, reply?): Message
+  private announce(role, capacityName): Promise&lt;void&gt;
+}
+const ONLINE_CAPACITY = 'capacity.perceive.online'
+const OFFLINE_CAPACITY = 'capacity.perceive.offline'</code></pre>
+<ul><li><code>constructor</code>：建 Server Role（state=online）；挂 <code>capacity.perceive.endpoints.list</code>（返回 endpoints.list 的 roleEntry）；<code>endpoints.onRegister</code> → <code>announce(role, online)</code>，<code>onDispose</code> → <code>announce(role, offline)</code>。</li><li><code>online</code> / <code>offline</code>：改 role.state → <code>announce(this.role, OFFLINE/ONLINE)</code>。</li><li><code>call</code>：直接 <code>role.call</code>。</li><li><code>registerEndpoint</code>：校验 meta.id → 建 Endpoint Role（<code>proxy: this.role</code>，state=offline）→ 逐项 <code>CapacityNode</code> 入树 → <code>role.online()</code> → <code>await endpoints.register(role)</code>（触发上线通知）→ 返回 Role。</li><li><code>unregisterEndpoint</code>：<code>endpoints.get(id)?.offline()</code> → <code>await endpoints.unregister(id)</code>（触发下线通知）。</li><li><code>on_request</code>：<code>sourced(msg, msg.source, 'req')</code> → <code>inboundSourceError</code>，非法则 <code>buildErrorReply</code>；合法但 source/target 同属 Client/Agent 域（传输错误）→ 抛 <code>TouchpointError('dropped')</code>，交给传输层丢弃、不回包；其余 <code>routeRequest</code>。</li><li><code>on_notification</code>：<code>sourced(msg, msg.source, 'notify')</code> → 非法直接丢弃；source/target 同属 Client/Agent 域也直接丢弃；其余 <code>routeNotification</code>。</li><li><code>request</code> / <code>notify</code>：<code>authoritativeSource(msg.source)</code> 校验并写回权威 Role → 路由。</li><li><code>inboundSourceError</code>：只收 Client / Agent；source id 非空；Agent 必须 <code>proxy.identity === 'Client'</code>；同域判定不在这里。</li><li><code>authoritativeSource</code>：Server 必须 id 匹配本 Server；Endpoint 必须已注册；否则 <code>denied</code> / <code>capacity_not_found</code>。</li><li><code>routeRequest</code>：target=Server → <code>dispatchTo(this.role)</code>；target=Endpoint → <code>endpoints.get(id)</code>，缺失回 <code>capacity_not_found</code>，存在 <code>dispatchTo(endpoint)</code>；其他 → <code>clientTransport.send_request</code>（传输错误直接透传 reject）。</li><li><code>routeNotification</code>：target=Server/Endpoint → <code>deliverLocalNotification</code>（空实现）；其他 → <code>clientTransport.send_notification</code>。</li><li><code>dispatchTo</code>：resolve 能力名；不存在 <code>capacity_not_found</code>；非 ACTIVE <code>unsupported</code>；<code>node.call(input, { message, reply, role })</code>；成功 <code>buildReply</code>，异常 <code>buildErrorReply</code>。</li><li><code>announce</code>：resolve 自身同名能力；有则 <code>this.role.call(name, roleEntry(role), { reply })</code>，无则用 <code>roleEntry(role)</code>；target 按发生方身份 Server→Client、Endpoint→Agent；<code>clientTransport.send_notification(buildPresence(...))</code>。</li><li>错误码：入站来源 <code>denied</code>；source id / Agent proxy <code>invalid_input</code>；传输入站同域抛 <code>dropped</code>（不进入协议，由传输层丢弃）；端点未注册 <code>capacity_not_found</code>。</li></ul>
+<h3>client.ts</h3>
+<pre><code>class TouchpointClient {
+  readonly role: Role
+  readonly servers: RoleRegistry
+  readonly serverTransport: MessageTransport
+
+  constructor(serverTransport: MessageTransport, agentRole: Role, meta?: Meta)
+  on_request(msg: Message): Promise&lt;Message&gt;
+  on_notification(msg: Message): void
+  call(capacityName: string, input?: JsonValue, context?: CapacityContext): Promise&lt;JsonValue&gt;
+  request(msg: Message): Promise&lt;Message&gt;
+  notify(msg: Message): void
+
+  // private
+  private readonly agentRole: Role
+  private agent?: Role
+  private agentLock: Promise&lt;void&gt;
+  private deliveryChain: Promise&lt;void&gt;
+  private ensureAgent(): Promise&lt;Role&gt;
+  private dispatchTo(role, msg): Promise&lt;Message&gt;
+  private handleClientNotification(msg): Promise&lt;void&gt;
+  private sourced(msg, source, mode): Message
+  private inboundSourceError(msg): TouchpointError | undefined
+  private authoritativeSource(declared: Role): Role
+  private routeRequest(msg): Promise&lt;Message&gt;
+  private routeNotification(msg): void
+  private deliverLocalNotification(msg): void
+  private buildReply(request, role, output, reply): Message
+  private buildErrorReply(request, error, role?, reply?): Message
+  private announce(role, capacityName): Promise&lt;void&gt;
+  private deliverToAgent(msg): Promise&lt;void&gt;
+}
+const ONLINE_CAPACITY = 'capacity.perceive.online'
+const OFFLINE_CAPACITY = 'capacity.perceive.offline'</code></pre>
+<ul><li><code>constructor</code>：建 Client Role（state=online）；保存 agentRole 并补 <code>agentRole.proxy ??= this.role</code>；挂 <code>capacity.perceive.servers.list</code>；<code>servers.onRegister</code> / <code>onDispose</code> → <code>announce(role, online/offline)</code>（向 Agent 投递）。</li><li><code>ensureAgent</code>：已持有直接返回；否则串到 <code>agentLock</code>，双层判重后 <code>await agentRole.call('capacity.perceive.wake')</code>，成功把 <code>agentRole</code> 记为单例；唤醒失败抛 <code>failed</code>。</li><li><code>on_request</code>：<code>sourced</code> → <code>inboundSourceError</code>（只收 Server / Endpoint；id 非空；Endpoint 必须 <code>proxy=Server</code>）；合法但同属 Server/Endpoint 域（传输错误）→ 抛 <code>TouchpointError('dropped')</code>；其余 <code>routeRequest</code>。</li><li><code>on_notification</code>：<code>sourced</code> → 非法或 Server/Endpoint 同域 → 丢弃；target=Client → <code>handleClientNotification</code>；target=Agent → <code>deliverToAgent</code>。</li><li><code>handleClientNotification</code>：非 presence → <code>deliverLocalNotification</code>（空实现）；presence 取 source.meta.id：online → <code>servers.register(Role.fromInfo(source))</code>；offline → 查表、<code>role.offline()</code>、<code>servers.unregister(id)</code>。</li><li><code>request</code> / <code>notify</code>：<code>authoritativeSource</code>（Client 必须本 Client；Agent 必须是持有的 Agent）→ 路由。</li><li><code>routeRequest</code>：target=Client → <code>dispatchTo(this.role)</code>；target=Agent → <code>ensureAgent</code> → <code>dispatchTo(agent)</code>（异常回 <code>buildErrorReply</code>）；其他 → <code>serverTransport.send_request</code>。</li><li><code>routeNotification</code>：target=Agent → <code>deliverToAgent</code>；target=Client → <code>deliverLocalNotification</code>；其他 → <code>serverTransport.send_notification</code>。</li><li><code>dispatchTo</code>：与 Server 相同；<code>node.call(input, { message, reply, role })</code>；成功 <code>buildReply</code>，异常 <code>buildErrorReply</code>。</li><li><code>deliverToAgent</code>：串行 <code>deliveryChain</code>；<code>ensureAgent</code>；<code>delivered = { ...msg, target: Role.fromInfo(agent.toInfo()) }</code>；<code>agent.call('capacity.perceive.notify', messageToJson(delivered), { message: delivered, reply: {} })</code>。</li><li><code>announce</code>：调用自身同名能力（有则 call，无则用 roleEntry）→ <code>buildPresence(role, 'Agent', ...)</code> → <code>deliverToAgent</code>。</li><li><code>messageToJson</code>：mode / target.toInfo / source.toInfo / capacity_name，可选 input / output / error / options。</li></ul>
+<h3>index.ts</h3>
+<p><code>export * from './protocol.ts'</code>、<code>role.ts</code>、<code>message.ts</code>、<code>registry.ts</code>、<code>capacity.ts</code>、<code>transport.ts</code>、<code>server.ts</code>、<code>client.ts</code>。</p>
+<h2 id="s2">二、核心链路流程图</h2>
+<h3>1. 请求：Client 发起 → Server → Endpoint</h3>
+<pre><code>Client.request(msg)
+  authoritativeSource(msg.source)              校验声明，写权威 Role
+  routeRequest
+    target=Client  → dispatchTo(this.role)
+    target=Agent   → ensureAgent → dispatchTo(agent)
+    其他           → serverTransport.send_request(msg)
+        ↓
+Server.on_request(msg)
+  sourced(msg.source) → inboundSourceError     只收 Client/Agent，id、proxy 校验
+  同域 → 抛 dropped（传输层不回包）
+
+  routeRequest
+    target=Server    → dispatchTo(this.role)
+    target=Endpoint  → endpoints.get(id) → dispatchTo(endpoint)
+    其他             → clientTransport.send_request(msg)
+        ↓
+dispatchTo(role, msg)
+  capacityTree.resolve(name) → 必须 ACTIVE
+  node.call(input, { message, reply, role })
+  buildReply / buildErrorReply
+        ↑
+回复沿 send_request 的原生回程返回</code></pre>
+<h3>2. 请求：Server 发起 → Client / Agent</h3>
+<pre><code>Server.request(msg)
+  authoritativeSource(msg.source)               Server 或已注册 Endpoint
+  routeRequest
+    target=Server/Endpoint → 本地 dispatchTo
+    target=Client/Agent    → clientTransport.send_request(msg)
+        ↓
+Client.on_request(msg)
+  inboundSourceError（只收 Server/Endpoint）；同域 → 抛 dropped
+  routeRequest
+    target=Client → dispatchTo(this.role)
+    target=Agent  → ensureAgent → dispatchTo(agent)
+        ↓
+回复沿回程返回</code></pre>
+<h3>3. 通知：端点 → Agent</h3>
+<pre><code>Endpoint 实现方
+  role.call('capacity.notify.agent', event, { reply })     PASSIVE 本地构造
+  handle.notify({ target: Agent, source: 端点 Role,
+                  capacity_name: 'capacity.notify.agent',
+                  output: 构造结果, options: reply })
+        ↓
+Server.notify(msg)
+  authoritativeSource(msg.source) → routeNotification
+    target=Agent → clientTransport.send_notification
+        ↓
+Client.on_notification(msg)
+  inboundSourceError → target=Agent → deliverToAgent
+    ensureAgent → agent.call('capacity.perceive.notify', 整条 Message JSON)</code></pre>
+<h3>4. 上下线：Server / Endpoint → Agent</h3>
+<pre><code>registerEndpoint / unregisterEndpoint
+  endpoints.register/unregister → 注册表钩子
+    → Server.announce(role, capacity.perceive.online/offline)
+    → clientTransport.send_notification(buildPresence)
+        ↓
+Client.on_notification
+  target=Endpoint → deliverToAgent（唤醒后 notify）
+  target=Client   → handleClientNotification：写/移 servers 表，再由钩子 announce 给 Agent</code></pre>
+<h3>5. 能力执行与回复</h3>
+<pre><code>dispatchTo(role, msg)
+  node = role.capacityTree.resolve(msg.capacity_name)
+  node 不存在           → capacity_not_found
+  node.type !== ACTIVE  → unsupported
+  output = await node.call(msg.input, { message: msg, reply, role })
+  buildReply(msg, role, output, undefined, reply)
+  异常 → buildErrorReply(msg, error, role, reply)</code></pre>
+<h3>6. Agent 唤醒与投递</h3>
+<pre><code>deliverToAgent(msg)                      Client 内部串行链
+  ensureAgent()
+    已持有 → 直接返回
+    未持有 → agentLock 串行 → 双层判重
+           → agentRole.call('capacity.perceive.wake') → 填单例
+  delivered = { ...msg, target: Agent Role }
+  agent.call('capacity.perceive.notify', messageToJson(delivered), { message: delivered, reply: {} })</code></pre>
+<h2 id="s3">三、框架已实现 / 实现方待实现</h2>
+<h3>框架已实现</h3>
+<ul><li><code>protocol.ts</code>：类型、基础错误码、TouchpointError 与 toMessageError。</li><li><code>role.ts</code>：Role 构造 / fromInfo / toInfo、id 生成、proxy 字段、state、call；roleEntry、requireRoleId。</li><li><code>capacity.ts</code>：能力树与节点、默认能力、capacity.list 的 schema 与解析、Agent wake/notify 默认能力。</li><li><code>registry.ts</code>：RoleRegistry 与注册 / 注销钩子的 await。</li><li><code>message.ts</code>：reply / presence 构造、options 合并。</li><li><code>server.ts</code>：Server Role、端点注册表、来源校验、权威 source、target 路由、ACTIVE 分发、回复与错误、上下线通知。</li><li><code>client.ts</code>：Client Role、服务端注册表、Agent 单例 ensureAgent、target 路由、串行投递、上下线通知。</li><li><code>index.ts</code>：对外再导出。</li></ul>
+<h3>实现方待实现</h3>
+<ul><li><strong>通信实现</strong>：实现 <code>MessageTransport</code> 四方法；配对、超时、回程、传输错误 reject 都在传输层；入站请求抛出的 <code>dropped</code> 要吞掉、不回包。参考 <code>plugins/dsh-touchpoint/src/transport/client-transport.ts</code> 与 <code>server-transport.ts</code>。</li></ul>
+<pre><code>class MyTransport implements MessageTransport {
+  async send_request(msg: Message): Promise&lt;Message&gt; { /* 发送并等待回程 */ }
+  send_notification(msg: Message): void { /* 单向发送 */ }
+  async on_request(msg: Message): Promise&lt;Message&gt; { /* 底层入站请求时调用 */ }
+  on_notification(msg: Message): void { /* 底层入站通知时调用 */ }
+}</code></pre>
+<ul><li><strong>Agent 适配器</strong>：用 <code>new Role({ identity: 'Agent', meta: { id: sessionId } })</code> 建 Agent Role，再用 <code>addAgentCapabilities</code> 注入 wake / notify；业务能力按 capacity_name 注册到该 Role。参考 <code>plugins/dsh-touchpoint/src/agent-role.ts</code>。</li></ul>
+<pre><code>const agentRole = new Role({ identity: 'Agent', meta: { id: sessionId, name: 'Agent' } })
+addAgentCapabilities(agentRole.capacityTree, {
+  wake: async () =&gt; { /* 唤醒或复用会话，返回 sessionId */ },
+  notify: async (message) =&gt; { /* 把整条 Message 投递给 Agent */ return null },
+})</code></pre>
+<ul><li><strong>Endpoint 实现</strong>：<code>registerEndpoint(meta, capacities)</code> 提供能力描述与 call；ACTIVE 写业务，PASSIVE <code>capacity.notify.agent</code> 写「端点事件 → Agent 载荷」的构造；事件到达后本地 call 再发 notify。参考 <code>plugins/dsh-qq-bot/src/touchpoint/server.ts</code>、<code>plugins/dsh-qq-napcat/src/touchpoint/server.ts</code>。</li></ul>
+<pre><code>const endpointRole = await server.registerEndpoint({ id: 'ep' }, [
+  { name: 'capacity.demo.echo', type: 'ACTIVE', call: async (input) =&gt; input ?? null },
+  {
+    name: 'capacity.notify.agent',
+    type: 'PASSIVE',
+    call: async (event, context) =&gt; {
+      context.reply.prompt = '收到一条事件'
+      return buildAgentPayload(event)
+    },
+  },
+])
+
+const reply: Option = {}
+const output = await endpointRole.call('capacity.notify.agent', event, { reply })
+server.notify({
+  mode: 'notify',
+  target: Role.fromInfo({ identity: 'Agent' }),
+  source: endpointRole,
+  capacity_name: 'capacity.notify.agent',
+  output,
+  options: reply,
+})</code></pre>
+<ul><li><strong>装配</strong>：<code>new TouchpointServer(transport, meta)</code> → <code>await server.online()</code>；端点随连接 <code>registerEndpoint</code> / <code>unregisterEndpoint</code>。<code>new TouchpointClient(transport, agentRole, { id: sessionId })</code> 后按 session 绑定 clientId；工具暴露参考 <code>plugins/dsh-touchpoint/src/tool.ts</code>。</li></ul>
+<pre><code>const server = new TouchpointServer(serverTransport, { id: 'srv', name: 'Server' })
+await server.online()
+const endpointRole = await server.registerEndpoint({ id: 'ep', name: 'Endpoint' }, capacities)
+// 下线
+await server.unregisterEndpoint('ep')
+await server.offline()
+
+const client = new TouchpointClient(clientTransport, agentRole, { id: sessionId, name: 'Client' })</code></pre>
+<ul><li><strong>本地通知接收者</strong>：<code>deliverLocalNotification</code> 在 Server / Client 都是空实现（私有方法，当前不可从外部覆盖）；需要本地 notify 时由框架补接收者，或改框架，不改路由规则。</li></ul>
+<h3>传输层丢弃约定</h3>
+<ul><li>角色 <code>on_request</code> 对传输入站同域消息抛 <code>TouchpointError('dropped')</code>；<code>on_notification</code> 直接返回。</li><li>传输层必须识别 <code>dropped</code>：记日志后不回包（直接丢弃），不能让该错误进入协议。</li><li>事件中心传输已在 <code>handleRequest</code> 的 catch 里处理；其他传输实现需照做（参考 <code>plugins/dsh-touchpoint/src/transport/common.ts</code>）。</li></ul>
+<p>实现方<strong>不需要重写</strong>路由、校验、回复构造这些框架类；它们通过构造 Server / Client、实现回调与接口接入。</p></main>
+</div></body></html>
